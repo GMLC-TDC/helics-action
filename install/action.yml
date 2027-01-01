@@ -1,10 +1,13 @@
 name: "Install HELICS"
-description: "Installs HELICS from releases or a nightly build"
+description: "Installs HELICS from a release, nightly build, branch or commit"
 
 inputs:
   version:
     description: "HELICS version to install. Default is `v3`. Use `nightly` to install the latest successful nightly HELICS build."
     default: "v3"
+  ref:
+    description: "HELICS branch name or full commit SHA to build from source. Overrides version and build_from_source."
+    default: ""
   build_from_source:
     description: "Install HELICS by building from a source archive. Slow (10-15 minutes). Default off, set to `true` to enable."
     default: ""
@@ -15,19 +18,20 @@ inputs:
     default: ${{ github.token }}
 outputs:
   version:
-    description: "Version of HELICS that was installed"
-    value: ${{ steps.newest-matching-version.outputs.version }}
+    description: "Installed release tag or resolved commit SHA when ref is set"
+    value: ${{ steps.download-install-helics.outputs.version || steps.newest-matching-version.outputs.version }}
   prefix:
     description: "HELICS install prefix"
 runs:
   using: "composite"
   steps:
     - id: gh-cli-auth
+      if: inputs.ref == ''
       shell: bash
       run: echo "${{inputs.token}}" | gh auth login --with-token
 
     - id: newest-matching-version
-      if: inputs.version != 'nightly'
+      if: inputs.ref == '' && inputs.version != 'nightly'
       shell: bash
       run: |
         # list most recent 100 releases, ignore "Pre-release" lines, then get the most recent tag that matches
@@ -36,12 +40,14 @@ runs:
 
     # Install ninja for source builds
     - uses: seanmiddleditch/gha-setup-ninja@6263846cf3c17009dfc81604efabae16044fc074
-      if: inputs.build_from_source
+      if: inputs.ref != '' || inputs.build_from_source
       with:
         destination: "${{ runner.temp }}/ninja-build"
 
     # Install HELICS
     - id: download-install-helics
+      env:
+        HELICS_REF: ${{ inputs.ref }}
       shell: bash
       run: |
         # Set the install prefix and platform specific sudo command
@@ -63,7 +69,7 @@ runs:
         export HELICS_VERSION
 
         # Install HELICS
-        if [[ "${{inputs.build_from_source}}" != "true" ]]; then
+        if [[ -z "$HELICS_REF" && "${{inputs.build_from_source}}" != "true" ]]; then
           "${GITHUB_ACTION_PATH}"/install-helics-binary.sh
         else
           "${GITHUB_ACTION_PATH}"/install-helics-source.sh
@@ -74,10 +80,11 @@ runs:
         echo "prefix=$(echo $INSTALL_PREFIX)" >> $GITHUB_OUTPUT
 
     - id: remove-ninja-install
-      if: inputs.build_from_source
+      if: inputs.ref != '' || inputs.build_from_source
       shell: bash
       run: rm -rf "${{ runner.temp }}/ninja-build"
 
     - id: gh-cli-logout
+      if: inputs.ref == ''
       shell: bash
       run: gh auth logout --hostname github.com
